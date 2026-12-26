@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>La Gran Sobremesa</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,-apple-system,sans-serif;background:#171433;color:#fff;min-height:100vh;padding:14px;text-align:center}
+h1{font-size:clamp(24px,3.4vw,46px);margin-bottom:8px}
+h2{font-size:clamp(20px,2.6vw,34px);margin:6px 0}
+button{font:inherit;font-weight:700;border:0;border-radius:12px;padding:12px 20px;margin:5px;cursor:pointer;background:#ffd23f;color:#171433;font-size:18px}
+button.sec{background:#3b3670;color:#fff}
+button.ok{background:#35d07f}button.ko{background:#ff5c6c;color:#fff}
+input,select{font:inherit;font-size:18px;padding:10px;border-radius:10px;border:0;margin:4px;max-width:100%}
+.box{background:#242050;border-radius:18px;padding:16px;margin:8px auto;max-width:900px}
+.row{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;align-items:flex-start}
+.chip{display:inline-block;padding:4px 12px;border-radius:99px;margin:3px;font-weight:700}
+#game{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:12px;align-items:start}
+@media(max-width:800px){#game{grid-template-columns:1fr}}
+#board{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
+.sq{aspect-ratio:1.35;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:clamp(20px,2.8vw,40px);position:relative;color:#171433}
+.sq small{position:absolute;top:2px;left:6px;font-size:11px;font-weight:700}
+.tok{display:flex;gap:2px;position:absolute;bottom:3px}
+.tok i{width:clamp(14px,1.8vw,26px);height:clamp(14px,1.8vw,26px);border-radius:50%;border:3px solid #fff;box-shadow:0 2px 6px #0008}
+#die{font-size:90px;line-height:1}
+.spin{animation:s .12s linear infinite}@keyframes s{to{transform:rotate(360deg)}}
+#time{font-size:clamp(60px,9vw,120px);font-weight:900;font-variant-numeric:tabular-nums}
+#time.low{color:#ff5c6c}
+.card{background:#fff;color:#171433;border-radius:18px;padding:20px;margin:10px auto;max-width:520px;font-size:30px;font-weight:800;overflow-wrap:break-word}
+.card p{font-size:20px;font-weight:600;margin-top:8px}
+.card .no{color:#d6243a}
+canvas{background:#fff;border-radius:14px;width:100%;max-width:560px;aspect-ratio:1;touch-action:none}
+#game canvas{width:min(100%,42vh)}
+#game #time{font-size:clamp(50px,11vh,110px);line-height:1.1}
+#qr svg{width:min(34vw,300px);height:auto;background:#fff;border-radius:12px;padding:8px}
+@media(max-width:700px){#qr svg{width:70vw}}
+details{margin:8px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script src="vendor/peerjs.min.js"></script>
+<script src="vendor/qrcode.js"></script>
+<script src="cartas.js"></script>
+<script>
+'use strict';
+const CATS={
+ telepatia:{n:'Telepatía',i:'🧠',c:'#b79cff',t:30,help:'Dos del equipo cuentan hasta tres y dicen algo a la vez. ¡Tienen que coincidir!'},
+ mimica:{n:'Mímica',i:'🎭',c:'#ff9f5a',t:45,help:'Solo gestos, sin hablar.'},
+ nostalgia:{n:'Nostalgia',i:'📼',c:'#5ad1ff',t:30,help:'Una sola respuesta por equipo.'},
+ dibujo:{n:'Dibujo',i:'✏️',c:'#7ee08a',t:60,help:'Ni hablar, ni gestos, ni letras o números.'},
+ prohibido:{n:'Prohibido',i:'🤐',c:'#ff7a93',t:45,help:'Descríbelo sin decir las palabras tachadas.'},
+ tararea:{n:'Tararea',i:'🎵',c:'#ffd23f',t:40,help:'Tararea sin letra ni palabras.'}
+};
+const KEYS=Object.keys(CATS), COL=['#ff3b5c','#2f7bff','#00b86b','#ff9500'];
+const EXTRA={mimica:['Normal','Normal','Sin manos','De rodillas','A cámara lenta'],dibujo:['Normal','Normal','Con la mano mala','Sin levantar el dedo','Con los ojos cerrados']};
+const $=s=>document.querySelector(s), app=$('#app');
+const esc=s=>String(s).replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
+const rnd=n=>Math.floor(Math.random()*n);
+const store={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const qs=new URLSearchParams(location.search);
+function peerOpts(){const s=qs.get('srv');if(!s)return{};const[h,p]=s.split(':');return{host:h,port:+p,path:'/',secure:false}}
+let ac;function beep(f,d=.15){try{ac=ac||new AudioContext();const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=f;g.gain.value=.15;o.connect(g);g.connect(ac.destination);o.start();o.stop(ac.currentTime+d)}catch(e){}}
+function paint(cv,s){const x=cv.getContext('2d');x.lineWidth=5;x.lineCap='round';x.strokeStyle='#111';x.beginPath();x.moveTo(s[0]*600,s[1]*600);x.lineTo(s[2]*600+.1,s[3]*600);x.stroke()}
+function cardHTML(card){
+ if(!card)return'';
+ const a=card.text.split(';');
+ if(card.cat==='prohibido')return`<div class="card">${esc(a[0])}<p class="no">🚫 ${a[1].split(',').map(esc).join(' · ')}</p></div>`;
+ if(card.cat==='nostalgia')return`<div class="card">${esc(a[0])}<p>✅ ${esc(a[1]||'')}</p></div>`;
+ if(card.cat==='tararea')return`<div class="card">🎵 ${esc(a[0])}<p>${esc(a[1]||'')}</p></div>`;
+ return`<div class="card">${esc(a[0])}${card.extra&&card.extra!=='Normal'?`<p class="no">Reto: ${esc(card.extra)}</p>`:''}</div>`;
+}
+
+/* ───────── PANTALLA PRINCIPAL ───────── */
+function host(){
+ let S=null, peer, conns={}, strokes=[], rolling=false, peek=false, tick, netOk=false, msg='';
+ const saved=store.get('gs-partida');
+ const fresh=()=>({code:Array.from({length:4},()=>'ABCDEFGHJKLMNPQRSTUVWXYZ'[rnd(24)]).join(''),phase:'lobby',nt:3,len:30,players:{},names:['Equipo Rojo','Equipo Azul','Equipo Verde','Equipo Naranja'],pos:[0,0,0,0],turn:0,streak:0,used:{},who:[0,0,0,0]});
+ S=fresh();
+ const custom=()=>store.get('gs-cartas')||{};
+ const deck=k=>CARTAS[k].split('|').concat(custom()[k]||[]);
+ function draw1(k){
+  const d=deck(k);S.used[k]=S.used[k]||[];
+  let free=d.filter(c=>!S.used[k].includes(c));
+  if(!free.length){S.used[k]=[];free=d}
+  // las cartas propias del grupo salen con más frecuencia
+  const mine=free.filter(c=>(custom()[k]||[]).includes(c));
+  const c=mine.length&&Math.random()<.35?mine[rnd(mine.length)]:free[rnd(free.length)];
+  S.used[k].push(c);
+  return{cat:k,text:c,extra:EXTRA[k]?EXTRA[k][rnd(EXTRA[k].length)]:''};
+ }
+ const sqCat=i=>KEYS[(i-1)%6];
+ const teamPlayers=t=>Object.entries(S.players).filter(([id,p])=>p.team===t);
+ const online=t=>teamPlayers(t).filter(([id])=>conns[id]&&conns[id].open);
+ function performers(){
+  const l=online(S.turn);if(!l.length)return[];
+  const i=S.who[S.turn]%l.length;
+  return S.card&&S.card.cat==='telepatia'&&l.length>1?[l[i][0],l[(i+1)%l.length][0]]:[l[i][0]];
+ }
+ const left=()=>S.endsAt?Math.max(0,Math.ceil((S.endsAt-Date.now())/1000)):CATS[S.card.cat].t;
+
+ function connect(){
+  peer=new Peer('gran-sobremesa-'+S.code,peerOpts());
+  peer.on('open',()=>{netOk=true;msg='';render()});
+  peer.on('disconnected',()=>{netOk=false;render();setTimeout(()=>!peer.destroyed&&peer.disconnected&&peer.reconnect(),2000)});
+  peer.on('error',e=>{const p=peer;if(e.type==='unavailable-id'){setTimeout(()=>{if(p===peer){p.destroy();connect()}},3000);return}if(e.type!=='peer-unavailable'){msg='Sin conexión para móviles ('+e.type+'). Puedes jugar solo con esta pantalla.';render()}});
+  peer.on('connection',c=>{
+   let pid;
+   c.on('data',m=>{
+    if(m.t==='join'){
+     pid=String(m.pid);conns[pid]=c;
+     S.players[pid]={name:String(m.name).slice(0,16),team:Math.min(Math.max(0,m.team|0),S.nt-1)};
+     render();if(S.phase==='play'&&S.card.cat==='dibujo'&&performers().includes(pid))c.send({t:'strokes',s:strokes});
+    }else if(pid&&conns[pid]===c)fromPhone(pid,m);
+   });
+   c.on('close',()=>{if(conns[pid]===c){delete conns[pid];render()}});
+  });
+ }
+ function fromPhone(pid,m){
+  const p=S.players[pid], mine=p.team===S.turn, perf=S.card&&performers().includes(pid);
+  if(m.t==='draw'&&perf&&S.phase==='play'&&S.card.cat==='dibujo'&&Array.isArray(m.s)){strokes.push(m.s);const cv=$('#cv');if(cv)paint(cv,m.s)}
+  else if(m.t==='clear'&&perf){strokes=[];render()}
+  else if(m.t==='roll'&&mine&&S.phase==='turn')roll();
+  else if(m.t==='start'&&perf&&S.phase==='ready')start();
+  else if(m.t==='skip'&&perf&&S.phase==='ready')skip();
+  else if(m.t==='ok'&&perf&&S.phase==='play'&&S.card.cat!=='nostalgia')resolve(true);
+ }
+ function sync(){
+  for(const[id,c]of Object.entries(conns)){
+   if(!c.open)continue;
+   const p=S.players[id];if(!p)continue;
+   const perf=S.card?performers():[], isPerf=perf.includes(id), mine=p.team===S.turn, k=S.card&&S.card.cat;
+   let card=null;
+   if(S.card&&(S.phase==='ready'||S.phase==='play')){
+    if(isPerf&&['mimica','tararea','dibujo','prohibido'].includes(k))card=S.card;
+    if(!mine&&(k==='prohibido'||(k==='nostalgia'&&S.phase==='play')))card=S.card;
+    if(isPerf&&k==='telepatia'&&S.phase==='play')card=S.card;
+   }
+   c.send({t:'state',phase:S.phase,team:p.team,teamName:S.names[p.team],color:COL[p.team],turnName:S.names[S.turn],mine,isPerf,cat:k||null,card,left:S.phase==='play'?left():null,final:!!S.final,winner:S.winner!=null?S.names[S.winner]:null,pos:S.pos[p.team],len:S.len});
+  }
+ }
+ function save(){store.set('gs-partida',S)}
+ function roll(){
+  if(rolling||S.phase!=='turn')return;
+  if(S.pos[S.turn]>=S.len){S.final=true;S.prev=S.len;prepare(KEYS[rnd(6)]);return}
+  rolling=true;const d=1+rnd(6);let n=0;
+  const el=$('#die');el.classList.add('spin');
+  const iv=setInterval(()=>{el.textContent='⚀⚁⚂⚃⚄⚅'[rnd(6)];beep(300+rnd(300),.04);if(++n>10){clearInterval(iv);el.classList.remove('spin');el.textContent='⚀⚁⚂⚃⚄⚅'[d-1];
+   S.prev=S.pos[S.turn];S.pos[S.turn]=Math.min(S.len,S.prev+d);S.final=false;S.die=d;
+   setTimeout(()=>{rolling=false;prepare(sqCat(S.pos[S.turn]))},900)}},80);
+ }
+ function prepare(k){S.card=draw1(k);S.phase='ready';S.endsAt=null;strokes=[];peek=false;render()}
+ function skip(){S.card=draw1(S.card.cat);strokes=[];render()}
+ function start(){
+  if(S.phase!=='ready')return;
+  S.phase='play';S.endsAt=Date.now()+CATS[S.card.cat].t*1000;strokes=[];run();beep(880);render();
+ }
+ function run(){
+  clearInterval(tick);let last;
+  tick=setInterval(()=>{
+   const s=left(), el=$('#time');
+   if(el){el.textContent=s;el.classList.toggle('low',s<=10)}
+   if(s!==last&&s<=5&&s>0)beep(600,.08);last=s;
+   if(!s){clearInterval(tick);S.phase='timeup';beep(180,.9);render()}
+  },200);
+ }
+ function resolve(ok){
+  if(S.phase!=='play'&&S.phase!=='timeup')return;
+  clearInterval(tick);const t=S.turn;beep(ok?990:160,.35);
+  S.last={ok,text:S.card.text.split(';')[0],answer:S.card.cat==='nostalgia'?S.card.text.split(';')[1]:''};
+  if(ok&&S.final){S.winner=t;S.phase='end';S.card=null;render();return}
+  if(ok)S.streak++;else if(!S.final)S.pos[t]=S.prev;
+  S.who[t]++;
+  if(!ok||S.streak>=2){S.turn=(t+1)%S.nt;S.streak=0}
+  S.card=null;S.final=false;S.phase='turn';render();
+ }
+
+ function board(){
+  let h='';const cols=6;
+  for(let i=0;i<=S.len;i++){
+   const k=i?sqCat(i):null, row=Math.floor(i/cols), col=row%2?cols-1-i%cols:i%cols;
+   const toks=S.pos.slice(0,S.nt).map((p,t)=>p===i?`<i style="background:${COL[t]}"></i>`:'').join('');
+   h+=`<div class="sq" style="grid-row:${row+1};grid-column:${col+1};background:${i===0?'#eee':i===S.len?'#ffd700':CATS[k].c}"><small>${i===0?'Salida':i===S.len?'Meta':i}</small>${i===0?'🏁':i===S.len?'🏆':CATS[k].i}<span class="tok">${toks}</span></div>`;
+  }
+  return`<div id="board">${h}</div><p>${KEYS.map(k=>`<span class="chip" style="background:${CATS[k].c};color:#171433">${CATS[k].i} ${CATS[k].n}</span>`).join('')}</p>`;
+ }
+ function panel(){
+  const t=S.turn;
+  let h=`<h2 style="color:${COL[t]}">● ${esc(S.names[t])}</h2>`;
+  if(S.phase==='turn'){
+   if(S.last)h+=`<p>${S.last.ok?'✅ Acierto':'❌ Fallo'}: ${esc(S.last.text)}${S.last.answer?' → '+esc(S.last.answer):''}</p>`;
+   h+=`<div id="die">${S.die?'⚀⚁⚂⚃⚄⚅'[S.die-1]:'🎲'}</div><button data-a="roll">${S.pos[t]>=S.len?'🏆 Prueba final':'Tirar el dado'}</button>`;
+   return h;
+  }
+  const c=CATS[S.card.cat], k=S.card.cat, perf=performers().map(i=>S.players[i].name);
+  h+=`<h2><span class="chip" style="background:${c.c};color:#171433">${c.i} ${c.n}${S.final?' · FINAL':''}</span></h2><p>${c.help}</p>`;
+  if(k!=='nostalgia')h+=perf.length?`<p>Le toca a <b>${perf.map(esc).join(' y ')}</b> <button class="sec" data-a="who">Cambiar</button></p>`:`<p>Elegid quién sale.</p>`;
+  if(S.card.extra&&S.card.extra!=='Normal')h+=`<p><b>Reto: ${esc(S.card.extra)}</b></p>`;
+  if(k==='nostalgia'&&S.phase!=='ready')h+=`<div class="card">${esc(S.card.text.split(';')[0])}</div>`;
+  if(k==='telepatia'&&S.phase!=='ready')h+=`<div class="card">${esc(S.card.text)}</div>`;
+  h+=`<div id="time">${S.phase==='timeup'?0:left()}</div>`;
+  if(k==='dibujo'&&S.phase!=='ready')h+=`<canvas id="cv" width="600" height="600"></canvas>`;
+  if(S.phase==='ready')h+=`<button data-a="start">▶ Empezar</button><button class="sec" data-a="skip">Otra carta</button>`;
+  else h+=`${S.phase==='timeup'?'<h2>⏰ ¡Tiempo!</h2>':''}<button class="ok" data-a="ok">✔ Acertado</button><button class="ko" data-a="ko">✘ Fallado</button>`;
+  // sin móviles (o si fallan) la carta se ve aquí manteniendo pulsado
+  const secret=k!=='telepatia'&&!(k==='nostalgia'&&S.phase==='ready');
+  if(secret)h+=`<br><button class="sec" id="peek">👁 Mantén pulsado para ver la ${k==='nostalgia'?'respuesta':'carta'}</button><div id="secret" hidden>${cardHTML(S.card)}</div>`;
+  return h;
+ }
+ function lobby(){
+  const url=location.origin+location.pathname+'?sala='+S.code+(qs.get('srv')?'&srv='+qs.get('srv'):'');
+  const qr=qrcode(0,'M');qr.addData(url);qr.make();
+  const cc=custom(), n=Object.values(cc).reduce((a,b)=>a+b.length,0);
+  return`<h1>🎉 La Gran Sobremesa</h1>${saved&&saved.phase!=='lobby'&&saved.phase!=='end'?'<button data-a="resume">↩ Continuar la partida anterior</button>':''}
+  <div class="row"><div class="box"><h2>Únete con el móvil</h2><div id="qr">${qr.createSvgTag({cellSize:4,margin:2,scalable:true})}</div><h2>Sala ${S.code}</h2><p>${netOk?'🟢 Lista':msg?'🔴 '+esc(msg):'🟡 Conectando…'}</p></div>
+  <div class="box"><h2>Partida</h2>
+  <p>Equipos <select data-s="nt">${[2,3,4].map(v=>`<option ${v===S.nt?'selected':''}>${v}</option>`).join('')}</select>
+  Duración <select data-s="len">${[[18,'Corta'],[30,'Normal'],[42,'Larga']].map(([v,l])=>`<option value="${v}" ${v===S.len?'selected':''}>${l}</option>`).join('')}</select></p>
+  ${S.names.slice(0,S.nt).map((nm,t)=>`<p><input data-n="${t}" value="${esc(nm)}" style="border-left:12px solid ${COL[t]}" maxlength="24"><br>${teamPlayers(t).map(([i,p])=>`<span class="chip" style="background:${COL[t]}">${esc(p.name)}</span>`).join('')}</p>`).join('')}
+  <button data-a="begin">Empezar a jugar</button></div></div>
+  <div class="box"><details ${S.open?'open':''}><summary>Añadir cartas del grupo (${n})</summary>
+  <p><select id="ck">${KEYS.map(k=>`<option value="${k}">${CATS[k].n}</option>`).join('')}</select><input id="ct" placeholder="Texto de la carta" size="34"><button data-a="add">Añadir</button></p>
+  <p>Prohibido: <i>palabra; no1, no2, no3, no4</i><br>Nostalgia: <i>pregunta; respuesta</i> · Tararea: <i>canción; artista</i></p></details></div>`;
+ }
+ function render(){
+  if(S.phase==='lobby'){
+   const a=document.activeElement, keep=a&&(a.id==='ct'||a.dataset.n!=null);
+   const sel=keep?(a.id||a.dataset.n):null, val=$('#ct')&&$('#ct').value, ck=$('#ck')&&$('#ck').value;
+   app.innerHTML=lobby();
+   if(val)$('#ct').value=val;if(ck)$('#ck').value=ck;
+   if(sel!=null){const e=sel==='ct'?$('#ct'):$(`[data-n="${sel}"]`);e&&e.focus()}
+  }else{
+   if(S.phase==='end')app.innerHTML=`<div class="box"><h1>🏆 ¡Gana ${esc(S.names[S.winner])}!</h1><h2>🎊🎊🎊</h2><button data-a="new">Nueva partida</button></div>`;
+   else app.innerHTML=`<div id="game"><div>${board()}</div><div class="box">${panel()}<p style="margin-top:12px">Sala ${S.code} <button class="sec" data-a="new">Salir</button></p></div></div>`;
+   const cv=$('#cv');if(cv)strokes.forEach(s=>paint(cv,s));
+   const pk=$('#peek');if(pk){const show=v=>e=>{e.preventDefault();$('#secret').hidden=!v};pk.onpointerdown=show(true);pk.onpointerup=pk.onpointerleave=pk.onpointercancel=show(false);pk.oncontextmenu=e=>e.preventDefault()}
+   save();
+  }
+  sync();
+ }
+ app.addEventListener('click',e=>{
+  const a=e.target.dataset.a;if(!a)return;
+  if(a==='begin'){Object.assign(S,{phase:'turn',pos:[0,0,0,0],turn:0,streak:0,die:0,last:null,winner:null});Object.values(S.players).forEach(p=>p.team=Math.min(p.team,S.nt-1));navigator.wakeLock&&navigator.wakeLock.request('screen').catch(()=>{});render()}
+  else if(a==='roll')roll();else if(a==='start')start();else if(a==='skip')skip();
+  else if(a==='ok')resolve(true);else if(a==='ko')resolve(false);
+  else if(a==='who'){S.who[S.turn]++;strokes=[];render()}
+  else if(a==='add'){const v=$('#ct').value.trim().replace(/\|/g,' '),k=$('#ck').value;
+   const need={prohibido:/^[^;]+;[^;]+$/,nostalgia:/^[^;]+;[^;]+$/}[k];
+   if(!v||(need&&!need.test(v))){alert('Revisa el formato de la carta');return}
+   const c=custom();(c[k]=c[k]||[]).push(v);store.set('gs-cartas',c);$('#ct').value='';S.open=true;render()}
+  else if(a==='resume'){peer.destroy();conns={};S=saved;if(S.phase==='play'){S.phase='timeup'}connect();render()}
+  else if(a==='new'){if(S.phase!=='end'&&!confirm('¿Salir de la partida?'))return;clearInterval(tick);const{players,names,nt,len,code}=S;S=Object.assign(fresh(),{players,names,nt,len,code});store.set('gs-partida',S);render()}
+ });
+ app.addEventListener('change',e=>{
+  const d=e.target.dataset;
+  if(d.s){S[d.s]=+e.target.value;Object.values(S.players).forEach(p=>p.team=Math.min(p.team,S.nt-1));render()}
+  else if(d.n!=null){S.names[d.n]=e.target.value.trim()||S.names[d.n];sync()}
+ });
+ connect();render();
+}
+
+/* ───────── MÓVIL ───────── */
+function phone(code){
+ let me=store.get('gs-yo')||{pid:Math.random().toString(36).slice(2,10),name:'',team:0};
+ let peer,conn,st=null,joined=false,strokes=[],iv,key='';
+ function form(err){
+  app.innerHTML=`<div class="box"><h1>🎉 La Gran Sobremesa</h1><p>Sala ${esc(code)}</p>
+  <p><input id="nm" placeholder="Tu nombre" maxlength="16" value="${esc(me.name)}"></p>
+  <p><select id="tm">${['Rojo','Azul','Verde','Naranja'].map((n,i)=>`<option value="${i}" ${i===me.team?'selected':''}>Equipo ${n}</option>`).join('')}</select></p>
+  <button id="go">Entrar</button><p>${err||''}</p></div>`;
+  $('#go').onclick=()=>{const n=$('#nm').value.trim();if(!n)return;me.name=n;me.team=+$('#tm').value;store.set('gs-yo',me);connect()};
+ }
+ function connect(){
+  app.innerHTML='<div class="box"><h2>Conectando…</h2></div>';
+  if(peer)peer.destroy();
+  const p=peer=new Peer(peerOpts());
+  const fail=()=>{if(p!==peer)return;if(joined){app.innerHTML='<div class="box"><h2>Reconectando…</h2></div>';key='';setTimeout(()=>p===peer&&connect(),2500)}else form('No encuentro la sala. Revisa que la tele esté abierta y usa el mismo wifi.')};
+  const to=setTimeout(fail,10000);
+  p.on('open',()=>{
+   conn=p.connect('gran-sobremesa-'+code,{reliable:true});
+   conn.on('open',()=>{clearTimeout(to);joined=true;conn.send({t:'join',pid:me.pid,name:me.name,team:me.team})});
+   conn.on('data',m=>{if(m.t==='state'){st=m;render()}else if(m.t==='strokes'){strokes=m.s;const cv=$('#cv');if(cv)strokes.forEach(s=>paint(cv,s))}});
+   conn.on('close',fail);
+  });
+  p.on('error',()=>{clearTimeout(to);fail()});
+ }
+ const send=m=>conn&&conn.open&&conn.send(m);
+ function render(){
+  const k=JSON.stringify({...st,left:0});if(k===key)return;key=k;
+  clearInterval(iv);
+  if(st.phase!=='play')strokes=[];
+  let h=`<div class="box" style="border-top:10px solid ${st.color}"><p><b>${esc(me.name)}</b> · ${esc(st.teamName)} · casilla ${st.pos}/${st.len}</p>`;
+  if(st.phase==='lobby')h+='<h2>¡Dentro! Mira la tele.</h2><button class="sec" data-p="change">Cambiar nombre o equipo</button>';
+  else if(st.phase==='end')h+=`<h2>🏆 Gana ${esc(st.winner)}</h2>`;
+  else if(st.phase==='turn')h+=st.mine?'<h2>¡Os toca!</h2><button data-p="roll">🎲 Tirar el dado</button>':`<h2>Turno de ${esc(st.turnName)}</h2>`;
+  else{
+   const c=CATS[st.cat];
+   h+=`<h2>${c.i} ${c.n}</h2>`;
+   if(st.isPerf)h+=`<h2>¡Te toca a ti!</h2><p>${c.help}</p>`;
+   else h+=st.mine?'<p>¡Atento, te toca adivinar!</p>':`<p>Juega ${esc(st.turnName)}. Vigila que no hagan trampas.</p>`;
+   h+=cardHTML(st.card);
+   if(st.left!=null)h+=`<div id="time">${st.left}</div>`;
+   if(st.phase==='timeup')h+='<h2>⏰ ¡Tiempo!</h2>';
+   if(st.isPerf){
+    if(st.cat==='dibujo'&&st.phase==='play')h+='<canvas id="cv" width="600" height="600"></canvas><br><button class="sec" data-p="clear">Borrar</button>';
+    if(st.phase==='ready')h+='<button data-p="start">▶ Empezar</button><button class="sec" data-p="skip">Otra carta</button>';
+    else if(st.phase==='play'&&st.cat!=='nostalgia')h+='<button class="ok" data-p="ok">✔ ¡Acertado!</button>';
+   }
+  }
+  app.innerHTML=h+'</div>';
+  if(st.left!=null){const end=Date.now()+st.left*1000;iv=setInterval(()=>{const e=$('#time');if(e){const s=Math.max(0,Math.ceil((end-Date.now())/1000));e.textContent=s;e.classList.toggle('low',s<=10)}},200);if(navigator.vibrate&&st.isPerf)navigator.vibrate(60)}
+  const cv=$('#cv');
+  if(cv){
+   strokes.forEach(s=>paint(cv,s));let prev=null;
+   const pt=e=>{const r=cv.getBoundingClientRect();return[+((e.clientX-r.left)/r.width).toFixed(3),+((e.clientY-r.top)/r.height).toFixed(3)]};
+   const line=(a,b)=>{const s=[...a,...b];strokes.push(s);paint(cv,s);send({t:'draw',s})};
+   cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);prev=pt(e);line(prev,prev)};
+   cv.onpointermove=e=>{if(prev){const n=pt(e);line(prev,n);prev=n}};
+   cv.onpointerup=cv.onpointercancel=()=>prev=null;
+  }
+ }
+ app.addEventListener('click',e=>{
+  const a=e.target.dataset.p;if(!a)return;
+  if(a==='change'){joined=false;const p=peer;peer=null;p.destroy();key='';form();return}
+  if(a==='clear'){strokes=[];const cv=$('#cv');cv.getContext('2d').clearRect(0,0,600,600)}
+  send({t:a});
+ });
+ form();
+}
+qs.get('sala')?phone(qs.get('sala').toUpperCase().replace(/[^A-Z]/g,'')):host();
+</script>
+</body>
+</html>
