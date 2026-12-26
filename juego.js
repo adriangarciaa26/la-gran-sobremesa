@@ -111,7 +111,8 @@ function host(){
    else if(mine)add('go',ESP[S.sp].go);
   }
   if(S.phase==='ready'&&perf){add('start','Empezar');add('skip','Otra carta','sec')}
-  if(S.phase==='play'||S.phase==='timeup'){
+  if(S.phase==='timeup'&&rival){add('ko','Siguiente turno');add('ok','Sí lo habían acertado','sec')}
+  if(S.phase==='play'){
    const k=S.card.cat;
    if(tv||(k==='nostalgia'&&rival)||(perf&&k!=='nostalgia'&&S.phase==='play'))add('ok','Acertado','ok');
    if(tv||(k==='nostalgia'&&rival))add('ko','Fallado','ko');
@@ -122,7 +123,7 @@ function host(){
  function act(a,v,pid){
   if(!options(pid).some(o=>o.a===a&&(o.v===undefined||String(o.v)===String(v))))return;
   ({roll,dir:()=>move(+v),go:special,dare:()=>{if(+v)pass('Prenda cumplida.');else pass(lose('No cumplen la prenda'))},rob:()=>rob(+v),
-   pick:()=>prepare(v,!S.final),start,skip:()=>{S.card=draw1(S.card.cat);render()},ok:()=>resolve(true),ko:()=>resolve(false)})[a]();
+   pick:()=>prepare(v,!S.final),start,skip:()=>{S.card=draw1(S.card.cat);render()},ok:()=>resolve(true),ko:()=>S.phase==='play'?reveal(false):resolve(false)})[a]();
  }
 
  function connect(){
@@ -154,14 +155,14 @@ function host(){
  function sync(){
   for(const[id,c]of Object.entries(conns)){
    const p=S.players[id];if(!c.open||!p)continue;
-   const isPerf=performers().includes(id), mine=p.team===S.turn, k=S.card&&S.card.cat, live=S.phase==='play'||S.phase==='timeup';
+   const isPerf=performers().includes(id), mine=p.team===S.turn, k=S.card&&S.card.cat, live=S.phase==='play';
    let card=null;
    if(S.card){
     if(isPerf&&['mimica','tararea','dibujo','prohibido'].includes(k))card=S.card;
     if(!mine&&(k==='prohibido'||(k==='nostalgia'&&live)))card=S.card;
-    if(isPerf&&k==='telepatia'&&live)card=S.card;
+    if((isPerf&&k==='telepatia'&&live)||S.phase==='timeup')card=S.card;
    }
-   c.send({t:'state',phase:S.phase,team:p.team,teamName:S.names[p.team],turnName:S.names[S.turn],mine,isPerf,cat:k||null,card,left:S.phase==='play'?left():null,total:S.card?total():0,final:!!S.final,stake:S.card?stake(S.turn):'',
+   c.send({t:'state',phase:S.phase,team:p.team,teamName:S.names[p.team],turnName:S.names[S.turn],mine,isPerf,cat:k||null,card,left:S.phase==='play'?left():null,total:S.card?total():0,final:!!S.final,time:!!S.time,stake:S.card?stake(S.turn):'',
     sp:S.phase==='special'?S.sp:null,dare:S.dare||'',winner:S.phase==='end'?S.names[S.winner]:null,q:S.q[p.team],need:S.need,opts:S.phase==='lobby'||S.phase==='end'?[]:options(id)});
   }
  }
@@ -212,15 +213,22 @@ function host(){
    const s=left(),el=$('.clock');
    if(el){el.textContent=s;el.style.setProperty('--p',Math.max(0,(S.endsAt-Date.now())/1000/total()));el.classList.toggle('low',s<=10)}
    if(s!==last&&s<=5&&s>0)beep(600,.08);last=s;
-   if(!s){clearInterval(tick);S.phase='timeup';beep(150,.9);render()}
+   if(!s)reveal(true)
   },100);
+ }
+ /* Fallo o fin del tiempo: la respuesta ocupa toda la pantalla */
+ function reveal(time){clearInterval(tick);S.phase='timeup';S.time=time;time?beep(150,.9):tune(300,220);render()}
+ function revealHTML(){
+  const k=S.card.cat,a=S.card.text.split(';'),big=k==='nostalgia'?a[1]:a[0];
+  const pre=k==='telepatia'?'Había que coincidir en':'La respuesta era',sub=k==='nostalgia'?a[0]:k==='tararea'?a[1]:'';
+  return`<p class="why">${ic(k)} ${S.time?'¡Tiempo!':'¡Fallo!'} ${pre}</p><p class="ans ${big.length>26?'long':''}">${esc(big)}</p>${sub?`<p class="sub">${esc(sub)}</p>`:''}<div class="btns">${options(null).map(btn).join('')}</div>`;
  }
  function resolve(ok){
   clearInterval(tick);const t=S.turn,k=S.card.cat,a=S.card.text.split(';');
   const sol=k==='telepatia'?'':k==='nostalgia'?` Era: ${a[1]}.`:` Era «${a[0]}».`;
   S.who[t]++;
   if(ok&&S.final){S.winner=t;S.card=null;S.phase='end';tune(523,659,784,1047,1319);confetti(90);render();return}
-  if(!ok){tune(300,220);pass('Fallo.'+sol);return}
+  if(!ok){pass('Fallo.'+sol);return}
   tune(659,784,988);
   let note='¡Acierto!';
   if(S.ques&&!S.q[t].includes(k)){S.q[t].push(k);fx=k;fxT=t;confetti(18);note=`¡Quesito de ${CATS[k].n} para ${S.names[t]}!`}
@@ -283,11 +291,10 @@ function host(){
   if(S.phase==='choose')return S.final?`<h2>Prueba final</h2><p>Los rivales eligen la categoría para ${nm}.</p>${B}`:`<h2>Comodín</h2><p>${nm}, elegid categoría.</p>${B}`;
   if(S.phase==='special'){const e=ESP[S.sp];return`<h2>${ic(S.sp)} ${e.n}</h2><p>${e.txt}</p>${S.dare?`<div class="card">${esc(S.dare)}</div>`:''}${B}`}
   const k=S.card.cat,c=CATS[k],pf=performers().map(i=>esc(S.players[i].name)),live=S.phase!=='ready';
-  let h=`<div class="head"><div><h2>${ic(k)} ${c.n}</h2><b>${S.ques||S.final?ic(S.final?'trofeo':'quesito')+' ':''}${stake(t)}</b></div><div class="clock" style="--c:${c.c}">${S.phase==='timeup'?0:left()}</div></div>${live?'':`<p>${c.help}</p>`}`;
+  let h=`<div class="head"><div><h2>${ic(k)} ${c.n}</h2><b>${S.ques||S.final?ic(S.final?'trofeo':'quesito')+' ':''}${stake(t)}</b></div><div class="clock" style="--c:${c.c}">${left()}</div></div>${live?'':`<p>${c.help}</p>`}`;
   if(k!=='nostalgia')h+=pf.length?`<p>Le toca a <b>${pf.join(' y ')}</b>. <button class="plain" data-a="who">Que salga otro</button></p>`:`<p>${nm}, elegid quién sale.</p>`;
   if(S.card.extra)h+=`<p><b>Reto: ${esc(S.card.extra)}</b></p>`;
   if(live&&(k==='nostalgia'||k==='telepatia'))h+=`<div class="card" style="--c:${c.c}">${esc(S.card.text.split(';')[0])}</div>`;
-  if(S.phase==='timeup')h+='<p><b>¡Tiempo! ¿Lo han acertado?</b></p>';
   h+=B;
   if(k!=='telepatia'&&(k!=='nostalgia'||live))h+=`<div><button class="sec" id="peek">${ic('ojo')}Mantén pulsado para ver la ${k==='nostalgia'?'respuesta':'carta'}</button><div id="secret" hidden style="margin-top:14px">${cardHTML(S.card)}</div></div>`;
   return h;
@@ -317,13 +324,14 @@ function host(){
    app.innerHTML=`<main id="end"><h1>¡Gana ${esc(S.names[S.winner])}!</h1>${pieSVG(S.q[S.winner],COL[S.winner])}<button data-a="new">Jugar otra partida</button></main>`;store.set('gs-partida3',S);
   }else{
    if(!$('#game')){
-    app.innerHTML=`<main id="game"><div id="left"><svg id="board" viewBox="-580 -500 1160 1000">${boardSVG()}</svg><div id="stage"><canvas id="cv" width="600" height="600"></canvas></div></div><div id="side"><div id="score" style="--n:${S.nt}"></div><section id="panel" class="paper"></section><div id="foot"></div></div></main>`;
+    app.innerHTML=`<main id="game"><div id="left"><svg id="board" viewBox="-580 -500 1160 1000">${boardSVG()}</svg><div id="stage"><canvas id="cv" width="600" height="600"></canvas></div></div><div id="side"><div id="score" style="--n:${S.nt}"></div><section id="panel" class="paper"></section><div id="foot"></div></div><section id="reveal" role="status"></section></main>`;
     $('#toks').innerHTML=S.names.slice(0,S.nt).map((_,t)=>`<g class="tok" id="tk${t}"></g>`).join('');
     $('#foot').innerHTML=`<div class="foot"><span>Sala ${S.code}</span><button class="plain" data-a="new">Salir de la partida</button></div>`;
    }
    dice();
    $('#score').innerHTML=S.names.slice(0,S.nt).map((n,t)=>`<div class="sc ${t===S.turn?'on':''}" style="--t:${COL[t]}">${pieSVG(S.q[t],COL[t],t===fxT?fx:null)}<span>${esc(n)}</span><span>${S.nap[t]?'De siesta':`${S.q[t].length} de ${S.need}`}</span></div>`).join('');
-   $('#panel').innerHTML=panel();$('#panel').scrollTop=0;
+   const rv=$('#reveal'),up=S.phase==='timeup';rv.classList.toggle('on',up);rv.innerHTML=up?revealHTML():'';if(up)rv.style.background=CATS[S.card.cat].c;
+   $('#panel').innerHTML=up?'':panel();$('#panel').scrollTop=0;
    $('#stage').classList.toggle('on',!!S.card&&S.card.cat==='dibujo'&&S.phase!=='ready');ink();
    document.querySelectorAll('.sq').forEach(e=>{const d=S.phase==='move'?[-1,1].find(d=>mod(S.pos[S.turn]+d*S.die)===+e.dataset.i):0;e.classList.toggle('hit',!!d);if(d){e.dataset.a='dir';e.dataset.v=d}else{delete e.dataset.a}});
    tokens();fx=null;
@@ -388,13 +396,13 @@ function phone(code){
   else if(st.phase==='move')h=st.mine?'<h2>¿Hacia dónde?</h2>':`<h2>${turn} elige camino</h2>`;
   else if(st.phase==='choose')h=st.final?(st.mine?'<h2>Prueba final</h2><p>Los rivales eligen la categoría.</p>':`<h2>Prueba final</h2><p>Elegid la categoría que peor se le dé a ${turn}.</p>`):(st.mine?'<h2>Comodín</h2><p>Elegid categoría.</p>':`<h2>${turn} elige categoría</h2>`);
   else if(st.phase==='special')h=`<h2>${ic(st.sp)} ${ESP[st.sp].n}</h2>${st.mine?'':`<p>Ha caído ${turn}.</p>`}<p>${ESP[st.sp].txt}</p>${st.dare?`<div class="card">${esc(st.dare)}</div>`:''}`;
+  else if(st.phase==='timeup')h=`<h2>${st.time?'¡Tiempo!':'¡Fallo!'}</h2><p>${st.cat==='telepatia'?'Había que coincidir en:':'La respuesta era:'}</p>${cardHTML({...st.card,extra:''})}`;
   else{
    const c=CATS[st.cat];
    h=`<div class="head"><h2>${ic(st.cat)} ${c.n}</h2>${st.left!=null?`<div class="clock" style="--c:${c.c}">${st.left}</div>`:''}</div>`;
    h+=`<p><b>${st.mine?esc(st.stake):''}</b></p>`.replace('<p><b></b></p>','');
    h+=st.isPerf?`<p><b>Te toca a ti.</b> ${c.help}</p>`:st.mine?`<p>${st.cat==='nostalgia'?'Pensad la respuesta juntos.':'Atento, te toca adivinar.'}</p>`:`<p>Juega ${turn}. Vigilad que no hagan trampas.</p>`;
    h+=cardHTML(st.card);
-   if(st.phase==='timeup')h+='<p><b>¡Tiempo!</b></p>';
    if(st.isPerf&&st.cat==='dibujo'&&st.phase==='play')h+='<canvas id="cv" width="600" height="600"></canvas><button class="sec" data-p="clear">Borrar dibujo</button>';
   }
   h+=`<div class="btns">${st.opts.map((o,i)=>{const[ty,v]=o.cls.split(':'),s=ty==='cat'?`background:${CATS[v].c}`:ty==='team'?`background:${COL[v]};color:#fff`:'';return`<button data-o="${i}" class="${ty==='cat'||ty==='team'?'':o.cls}" style="${s}">${ty==='cat'?ic(v):''}${esc(o.label)}</button>`}).join('')}</div>`;
