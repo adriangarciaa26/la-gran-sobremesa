@@ -120,8 +120,26 @@ function host(){
   }
   return o;
  }
+ /* Correcciones del administrador (solo en la tele) */
+ function snap(){const{undo,players,used,...x}=S;S.undo=JSON.stringify(x)}
+ function undo(){
+  if(!S.undo||S.phase==='moving')return;
+  clearInterval(tick);const{players,used}=S;S={...JSON.parse(S.undo),players,used,undo:null};
+  if(S.phase==='play'||S.phase==='timeup'){S.phase='timeup';S.redo=true}
+  strokes=[];closeFix();render();
+ }
+ function toggle(t,k){
+  const q=S.q[t],i=q.indexOf(k);i<0?q.push(k):q.splice(i,1);S.undo=null;
+  if(S.final&&!full(S.turn)){clearInterval(tick);clearTurn();S.note='Quesitos corregidos.'}
+  render();fixHTML();
+ }
+ function closeFix(){const d=$('#fix');if(d&&d.open)d.close()}
+ function fixHTML(){
+  $('#fix').innerHTML=`<h2>Corregir</h2><button data-a="undo" ${S.undo&&S.phase!=='moving'?'':'disabled'}>Deshacer la última jugada</button><p>Toca un quesito para ponerlo o quitarlo.</p>${S.names.slice(0,S.nt).map((n,t)=>`<div class="fixrow"><b style="color:${COL[t]}">${esc(n)}</b><div>${KEYS.map(k=>{const on=S.q[t].includes(k);return`<button data-a="toggle" data-t="${t}" data-k="${k}" aria-pressed="${on}" aria-label="${CATS[k].n}, ${esc(n)}" title="${CATS[k].n}" style="${on?'background:'+CATS[k].c:''}">${ic(k)}</button>`}).join('')}</div></div>`).join('')}<button class="sec" data-a="closefix">Cerrar</button>`;
+ }
  function act(a,v,pid){
   if(!options(pid).some(o=>o.a===a&&(o.v===undefined||String(o.v)===String(v))))return;
+  if(['ok','rob','dare','go'].includes(a)||(a==='ko'&&S.phase==='timeup'))snap();
   ({roll,dir:()=>move(+v),go:special,dare:()=>{if(+v)pass('Prenda cumplida.');else pass(lose('No cumplen la prenda'))},rob:()=>rob(+v),
    pick:()=>prepare(v,!S.final),start,skip:()=>{S.card=draw1(S.card.cat);render()},ok:()=>resolve(true),ko:()=>S.phase==='play'?reveal(false):resolve(false)})[a]();
  }
@@ -204,8 +222,8 @@ function host(){
   do{S.turn=(S.turn+1)%S.nt;if(!S.nap[S.turn])break;S.nap[S.turn]=0;S.note+=` ${S.names[S.turn]} está de siesta y no juega.`}while(true);
   clearTurn();render();
  }
- function clearTurn(){S.card=null;S.final=false;S.half=false;S.ques=false;S.sp=null;S.phase='turn';S.endsAt=null}
- function prepare(k,ques){S.card=draw1(k);S.ques=!!ques;S.sp=null;S.phase='ready';S.endsAt=null;strokes=[];render()}
+ function clearTurn(){S.card=null;S.final=false;S.half=false;S.ques=false;S.redo=false;S.sp=null;S.phase='turn';S.endsAt=null}
+ function prepare(k,ques){S.card=draw1(k);S.ques=!!ques;S.redo=false;S.sp=null;S.phase='ready';S.endsAt=null;strokes=[];render()}
  function start(){S.phase='play';S.endsAt=Date.now()+total()*1000;strokes=[];run();tune(660,880);render()}
  function run(){
   clearInterval(tick);let last;
@@ -221,7 +239,7 @@ function host(){
  function revealHTML(){
   const k=S.card.cat,a=S.card.text.split(';'),big=k==='nostalgia'?a[1]:a[0];
   const pre=k==='telepatia'?'Había que coincidir en':'La respuesta era',sub=k==='nostalgia'?a[0]:k==='tararea'?a[1]:'';
-  return`<p class="why">${ic(k)} ${S.time?'¡Tiempo!':'¡Fallo!'} ${pre}</p><p class="ans ${big.length>26?'long':''}">${esc(big)}</p>${sub?`<p class="sub">${esc(sub)}</p>`:''}<div class="btns">${options(null).map(btn).join('')}</div>`;
+  return`<p class="why">${ic(k)} ${S.redo?'Corregid el resultado.':S.time?'¡Tiempo!':'¡Fallo!'} ${pre}</p><p class="ans ${big.length>26?'long':''}">${esc(big)}</p>${sub?`<p class="sub">${esc(sub)}</p>`:''}<div class="btns">${options(null).map(btn).join('')}</div>`;
  }
  function resolve(ok){
   clearInterval(tick);const t=S.turn,k=S.card.cat,a=S.card.text.split(';');
@@ -321,12 +339,12 @@ function host(){
    app.innerHTML=lobby();if(ct)$('#ct').value=ct;if(ck)$('#ck').value=ck;
    if(id&&$(id)){$(id).focus();$(id).value=v}
   }else if(S.phase==='end'){
-   app.innerHTML=`<main id="end"><h1>¡Gana ${esc(S.names[S.winner])}!</h1>${pieSVG(S.q[S.winner],COL[S.winner])}<button data-a="new">Jugar otra partida</button></main>`;store.set('gs-partida3',S);
+   app.innerHTML=`<main id="end"><h1>¡Gana ${esc(S.names[S.winner])}!</h1>${pieSVG(S.q[S.winner],COL[S.winner])}<button data-a="new">Jugar otra partida</button><button class="sec" data-a="undo">Deshacer, no era válida</button></main>`;store.set('gs-partida3',S);
   }else{
    if(!$('#game')){
-    app.innerHTML=`<main id="game"><div id="left"><svg id="board" viewBox="-580 -500 1160 1000">${boardSVG()}</svg><div id="stage"><canvas id="cv" width="600" height="600"></canvas></div></div><div id="side"><div id="score" style="--n:${S.nt}"></div><section id="panel" class="paper"></section><div id="foot"></div></div><section id="reveal" role="status"></section></main>`;
+    app.innerHTML=`<main id="game"><div id="left"><svg id="board" viewBox="-580 -500 1160 1000">${boardSVG()}</svg><div id="stage"><canvas id="cv" width="600" height="600"></canvas></div></div><div id="side"><div id="score" style="--n:${S.nt}"></div><section id="panel" class="paper"></section><div id="foot"></div></div><section id="reveal" role="status"></section><dialog id="fix"></dialog></main>`;
     $('#toks').innerHTML=S.names.slice(0,S.nt).map((_,t)=>`<g class="tok" id="tk${t}"></g>`).join('');
-    $('#foot').innerHTML=`<div class="foot"><span>Sala ${S.code}</span><button class="plain" data-a="new">Salir de la partida</button></div>`;
+    $('#foot').innerHTML=`<div class="foot"><span>Sala ${S.code}</span><span><button class="plain" data-a="fix">Corregir</button> <button class="plain" data-a="new">Salir de la partida</button></span></div>`;
    }
    dice();
    $('#score').innerHTML=S.names.slice(0,S.nt).map((n,t)=>`<div class="sc ${t===S.turn?'on':''}" style="--t:${COL[t]}">${pieSVG(S.q[t],COL[t],t===fxT?fx:null)}<span>${esc(n.replace(/^Equipo /,''))}</span><span>${S.nap[t]?'De siesta':`${S.q[t].length} de ${S.need}`}</span></div>`).join('');
@@ -343,6 +361,10 @@ function host(){
  app.addEventListener('click',e=>{
   const el=e.target.closest('[data-a]');if(!el)return;const a=el.dataset.a;
   if(a==='begin'){Object.values(S.players).forEach(p=>p.team=Math.min(p.team,S.nt-1));S.phase='turn';navigator.wakeLock&&navigator.wakeLock.request('screen').catch(()=>{});render()}
+  else if(a==='fix'){fixHTML();$('#fix').showModal()}
+  else if(a==='closefix')closeFix();
+  else if(a==='undo')undo();
+  else if(a==='toggle')toggle(+el.dataset.t,el.dataset.k);
   else if(a==='who'){S.who[S.turn]++;strokes=[];render()}
   else if(a==='add'){e.preventDefault();const v=$('#ct').value.trim().replace(/\|/g,' '),k=$('#ck').value;
    if(!v||(['prohibido','nostalgia'].includes(k)&&!/^[^;]+;[^;]+$/.test(v))){$('#cerr').innerHTML='<b>Falta la segunda parte. Sepárala con un punto y coma.</b>';return}
