@@ -71,7 +71,7 @@ const pieSVG=(q,col,nw)=>`<svg viewBox="-104 -104 208 208" role="img" aria-label
 function host(){
  let S, peer, conns={}, strokes=[], tick, netOk=false, msg='', opened=false, fx=null, fxT=-1;
  let saved=store.get('gs-partida3');
- const fresh=()=>({code:Array.from({length:4},()=>'ABCDEFGHJKLMNPQRSTUVWXYZ'[rnd(24)]).join(''),phase:'lobby',nt:3,need:4,players:{},names:['Equipo Rojo','Equipo Azul','Equipo Verde','Equipo Naranja'],pos:[0,0,0,0],q:[[],[],[],[]],nap:[0,0,0,0],turn:0,used:{},who:[0,0,0,0],die:0,note:''});
+ const fresh=()=>({code:Array.from({length:4},()=>'ABCDEFGHJKLMNPQRSTUVWXYZ'[rnd(24)]).join(''),phase:'lobby',nt:4,need:4,players:{},names:['Equipo Rojo','Equipo Azul','Equipo Verde','Equipo Naranja'],pos:[0,0,0,0],q:[[],[],[],[]],nap:[0,0,0,0],turn:0,used:{},who:[0,0,0,0],die:0,note:''});
  S=fresh();
  const custom=()=>store.get('gs-cartas')||{};
  function draw1(k){
@@ -329,7 +329,7 @@ function host(){
     $('#foot').innerHTML=`<div class="foot"><span>Sala ${S.code}</span><button class="plain" data-a="new">Salir de la partida</button></div>`;
    }
    dice();
-   $('#score').innerHTML=S.names.slice(0,S.nt).map((n,t)=>`<div class="sc ${t===S.turn?'on':''}" style="--t:${COL[t]}">${pieSVG(S.q[t],COL[t],t===fxT?fx:null)}<span>${esc(n)}</span><span>${S.nap[t]?'De siesta':`${S.q[t].length} de ${S.need}`}</span></div>`).join('');
+   $('#score').innerHTML=S.names.slice(0,S.nt).map((n,t)=>`<div class="sc ${t===S.turn?'on':''}" style="--t:${COL[t]}">${pieSVG(S.q[t],COL[t],t===fxT?fx:null)}<span>${esc(n.replace(/^Equipo /,''))}</span><span>${S.nap[t]?'De siesta':`${S.q[t].length} de ${S.need}`}</span></div>`).join('');
    const rv=$('#reveal'),up=S.phase==='timeup';rv.classList.toggle('on',up);rv.innerHTML=up?revealHTML():'';if(up)rv.style.background=CATS[S.card.cat].c;
    $('#panel').innerHTML=up?'':panel();$('#panel').scrollTop=0;
    $('#stage').classList.toggle('on',!!S.card&&S.card.cat==='dibujo'&&S.phase!=='ready');ink();
